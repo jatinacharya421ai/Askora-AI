@@ -1,0 +1,214 @@
+name: askora
+
+x-platform: &platform
+  image: askora-platform
+  restart: unless-stopped
+  healthcheck: &probe
+    test: ["CMD", "python", "-c", "import os,urllib.request as r;r.urlopen('http://127.0.0.1:'+os.environ['PORT']+'/healthz',timeout=3)"]
+    interval: 10s
+    timeout: 5s
+    retries: 6
+    start_period: 30s
+    start_interval: 1s
+
+services:
+  web:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        VITE_FIREBASE_API_KEY: ${VITE_FIREBASE_API_KEY:-}
+        VITE_FIREBASE_AUTH_DOMAIN: ${VITE_FIREBASE_AUTH_DOMAIN:-}
+        VITE_FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:?Set FIREBASE_PROJECT_ID in .env}
+        VITE_FIREBASE_APP_ID: ${VITE_FIREBASE_APP_ID:-}
+    image: askora-web
+    restart: unless-stopped
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-http://localhost}
+    ports: ["80:80", "443:443"]
+    volumes: ["caddy-data:/data", "caddy-config:/config"]
+    networks: [app]
+    depends_on:
+      gateway: { condition: service_healthy }
+
+  gateway:
+    <<: *platform
+    build: platform_api
+    command: [gateway]
+    environment:
+      PORT: 8080
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:?Run node scripts/make-env.mjs first}
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      AUTH_SERVICE_URL: http://auth:8081
+      CHAT_SERVICE_URL: http://chat:8082
+      BILLING_SERVICE_URL: http://billing:8083
+      AGENT_SERVICE_URL: http://agent:8084
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      TRUST_PROXY: "true"
+      SESSION_TTL: ${SESSION_TTL:-168h}
+      RATE_LIMIT_LOGIN_PER_MIN: ${RATE_LIMIT_LOGIN_PER_MIN:-10}
+      RATE_LIMIT_API_PER_MIN: ${RATE_LIMIT_API_PER_MIN:-120}
+      RATE_LIMIT_AGENT_PER_MIN: ${RATE_LIMIT_AGENT_PER_MIN:-20}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    networks: [app, data]
+    depends_on:
+      redis: { condition: service_healthy }
+      auth: { condition: service_healthy }
+      chat: { condition: service_healthy }
+      billing: { condition: service_healthy }
+      agent: { condition: service_healthy }
+
+  auth:
+    <<: *platform
+    command: [auth]
+    environment:
+      PORT: 8081
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN}
+      DATABASE_URL: postgresql+psycopg://askora_auth:${AUTH_DB_PASSWORD}@postgres:5432/askora
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID}
+      STARTING_CREDITS: ${STARTING_CREDITS:-50}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    networks: [app, data]
+    depends_on: &migrated
+      migrate: { condition: service_completed_successfully }
+
+  chat:
+    <<: *platform
+    command: [chat]
+    environment:
+      PORT: 8082
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN}
+      DATABASE_URL: postgresql+psycopg://askora_chat:${CHAT_DB_PASSWORD}@postgres:5432/askora
+      AGENT_SERVICE_URL: http://agent:8084
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    networks: [app, data]
+    depends_on: *migrated
+
+  billing:
+    <<: *platform
+    command: [billing]
+    environment:
+      PORT: 8083
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN}
+      DATABASE_URL: postgresql+psycopg://askora_billing:${BILLING_DB_PASSWORD}@postgres:5432/askora
+      AUTH_SERVICE_URL: http://auth:8081
+      # Without these the app runs with buying switched off.
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    networks: [app, data]
+    depends_on: *migrated
+
+  agent:
+    build: agent
+    image: askora-agent
+    restart: unless-stopped
+    healthcheck: *probe
+    environment:
+      PORT: 8084
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN}
+      AUTH_SERVICE_URL: http://auth:8081
+      CHAT_SERVICE_URL: http://chat:8082
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      QDRANT_URL: http://qdrant:6333
+      QDRANT_API_KEY: ${QDRANT_API_KEY}
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+      CHAT_MODEL: ${CHAT_MODEL:-}
+      CODING_MODEL: ${CODING_MODEL:-}
+      DOCUMENTS_MODEL: ${DOCUMENTS_MODEL:-}
+      ROUTER_MODEL: ${ROUTER_MODEL:-}
+      FALLBACK_MODEL: ${FALLBACK_MODEL:-}
+      VISION_MODEL: ${VISION_MODEL:-}
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-}
+      DAILY_REQUEST_CAP: ${DAILY_REQUEST_CAP:-}
+      IMAGE_API_URL: ${IMAGE_API_URL:-}
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
+      S3_BUCKET: ${S3_BUCKET:-}
+      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-}
+      S3_REGION: ${S3_REGION:-}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+    volumes: ["files:/data/files"]
+    networks: [app, data]
+    depends_on:
+      redis: { condition: service_healthy }
+      qdrant: { condition: service_healthy }
+
+  migrate:
+    image: askora-platform
+    build: platform_api
+    entrypoint: [alembic, upgrade, head]
+    environment:
+      MIGRATION_DATABASE_URL: postgresql+psycopg://askora:${POSTGRES_PASSWORD}@postgres:5432/askora
+    networks: [data]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: askora
+      POSTGRES_USER: askora
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      AUTH_DB_PASSWORD: ${AUTH_DB_PASSWORD}
+      CHAT_DB_PASSWORD: ${CHAT_DB_PASSWORD}
+      BILLING_DB_PASSWORD: ${BILLING_DB_PASSWORD}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - ./deploy/postgres/init-roles.sh:/docker-entrypoint-initdb.d/init-roles.sh:ro
+    networks: [data]
+    healthcheck:
+      # Over TCP, because the first-start setup server listens only on a socket.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "askora", "-d", "askora"]
+      interval: 10s
+      retries: 6
+      start_period: 60s
+      start_interval: 1s
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
+    command: ["sh", "-c", "exec redis-server --requirepass \"$$REDISCLI_AUTH\" --appendonly yes --maxmemory 256mb --maxmemory-policy volatile-lru"]
+    volumes: ["redis:/data"]
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 10s
+      retries: 6
+      start_period: 30s
+      start_interval: 1s
+
+  qdrant:
+    image: qdrant/qdrant:v1.16.3
+    restart: unless-stopped
+    environment:
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY}
+      QDRANT__TELEMETRY_DISABLED: "true"
+    volumes: ["qdrant:/qdrant/storage"]
+    networks: [data]
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/6333 && printf 'GET /readyz HTTP/1.0\\r\\n\\r\\n' >&3 && head -1 <&3 | grep -q 200"]
+      interval: 10s
+      retries: 6
+      start_period: 60s
+      start_interval: 1s
+
+networks:
+  app:
+  data:
+    internal: true
+
+volumes:
+  caddy-data:
+  caddy-config:
+  files:
+  postgres:
+  redis:
+  qdrant:

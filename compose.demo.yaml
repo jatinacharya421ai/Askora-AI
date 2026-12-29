@@ -1,0 +1,24 @@
+# The whole app with sample sign-in, AI, search and payments. No keys needed:
+# docker compose --env-file tests/e2e/demo.env -f compose.yaml -f compose.demo.yaml up --build
+# Then open http://127.0.0.1:8000. Not localhost: browsers share cookies between ports of one
+# name, so signing in here would sign you out of the real app at http://localhost.
+name: askora-demo
+
+services:
+  web:
+    image: askora-demo-web
+    build:
+      args:
+        BUILD_SCRIPT: build:demo
+    ports: !override ["127.0.0.1:8000:80"]
+  auth:
+    entrypoint: [uvicorn, --factory, --app-dir, /demo, --host, 0.0.0.0, --port, "8081"]
+    command: ["demo_platform:auth"]
+    volumes: ["./tests/e2e:/demo:ro"]
+  billing:
+    entrypoint: [uvicorn, --factory, --app-dir, /demo, --host, 0.0.0.0, --port, "8083"]
+    command: ["demo_platform:billing"]
+    volumes: ["./tests/e2e:/demo:ro"]
+  agent:
+    command: [uvicorn, --factory, --app-dir, /demo, --host, 0.0.0.0, --port, "8084", "demo_agent:agent"]
+    volumes: ["./tests/e2e:/demo:ro"]
