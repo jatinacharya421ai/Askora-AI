@@ -3,6 +3,7 @@
 import asyncio
 import io
 import json
+import sys
 from contextlib import asynccontextmanager
 
 import fakeredis
@@ -15,6 +16,7 @@ from reportlab.pdfgen import canvas
 
 from app.config import Settings
 from app.main import create_app
+from app.vectors import QdrantStore
 
 TOKEN = "internal-test-token"
 USER = "a" * 24
@@ -22,6 +24,11 @@ OTHER = "b" * 24
 THREAD = "c" * 24
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 32
+
+
+def pytest_asyncio_loop_factories(config, item):
+    # psycopg's async driver needs a selector loop, which is not the Windows default.
+    return {"loop": asyncio.SelectorEventLoop if sys.platform == "win32" else asyncio.new_event_loop}
 
 
 class FakeModel:
@@ -254,7 +261,7 @@ def make_harness(tmp_path):
         app = create_app(
             make_settings(tmp_path, **overrides),
             redis=redis,
-            qdrant=AsyncQdrantClient(":memory:"),
+            vectors=QdrantStore(AsyncQdrantClient(":memory:"), "documents", 5),
             models=models,
             embedder=embedder,
             transport=httpx.MockTransport(services),

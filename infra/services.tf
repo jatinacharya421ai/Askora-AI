@@ -45,13 +45,12 @@ locals {
       env = merge(var.models, {
         AUTH_SERVICE_URL  = local.url.auth
         CHAT_SERVICE_URL  = local.url.chat
-        QDRANT_URL        = var.qdrant_url
         DAILY_REQUEST_CAP = tostring(var.daily_request_cap)
         STORAGE_BACKEND   = "gcs"
         GCS_BUCKET        = var.gcs_bucket
       })
       secrets = merge(
-        { for name in ["INTERNAL_TOKEN", "REDIS_URL", "QDRANT_API_KEY", "GOOGLE_API_KEY"] : name => name },
+        { for name in ["INTERNAL_TOKEN", "REDIS_URL", "AGENT_DATABASE_URL", "GOOGLE_API_KEY"] : name => name },
         { for name in setintersection(var.optional_secrets, ["GROQ_API_KEY", "TAVILY_API_KEY"]) : name => name },
       )
     }

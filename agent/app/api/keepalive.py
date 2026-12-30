@@ -17,7 +17,7 @@ CHECK_TIMEOUT_SECONDS = 30
 async def keepalive(request: Request, deps: DepsDep):
     # "mongodb" is the legacy key for the primary database, now PostgreSQL.
     checks = {
-        "qdrant": deps.index.ping(),
+        "vectors": deps.index.ping(),
         "redis": request.app.state.redis.ping(),
         "mongodb": deps.chat.ping(),
     }

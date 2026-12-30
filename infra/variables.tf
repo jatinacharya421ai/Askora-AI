@@ -15,7 +15,6 @@ variable "razorpay_key_id" {
   description = "Leave empty to launch with buying switched off"
   default     = ""
 }
-variable "qdrant_url" { type = string }
 variable "starting_credits" {
   type    = number
   default = 50

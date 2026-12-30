@@ -2,15 +2,14 @@
 
 import asyncio
 import io
-import uuid
 from dataclasses import dataclass
 from typing import Protocol
 
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from pypdf import PdfReader
-from qdrant_client import AsyncQdrantClient, models
 
 from .errors import AgentError, not_configured
+from .vectors import Hit, Row, VectorStore
 
 MAX_PAGES = 300
 CHUNK_CHARS = 1000
@@ -26,15 +25,6 @@ MIN_SCORE = 0.35
 class Chunk:
     page: int
     text: str
-
-
-@dataclass(frozen=True)
-class Hit:
-    file_id: str
-    name: str
-    page: int
-    text: str
-    score: float
 
 
 @dataclass(frozen=True)
@@ -106,11 +96,9 @@ def chunk_pages(pages: list[str]) -> list[Chunk]:
 
 
 class DocumentIndex:
-    def __init__(self, qdrant: AsyncQdrantClient, embedder: Embedder, collection: str, dimension: int):
-        self._qdrant = qdrant
+    def __init__(self, store: VectorStore, embedder: Embedder):
+        self._store = store
         self._embedder = embedder
-        self._collection = collection
-        self._dimension = dimension
         self._ready = False
         self._lock = asyncio.Lock()
 
@@ -131,69 +119,30 @@ class DocumentIndex:
             vectors += await self._embedder.documents([c.text for c in chunks[start : start + EMBED_BATCH]])
         if len(vectors) != len(chunks):
             raise RuntimeError("embedding count does not match the chunks")
-        await self._ensure_collection()
-        points = [
-            models.PointStruct(
-                id=str(uuid.uuid4()),
-                vector=vector,
-                payload={
-                    "user_id": user_id,
-                    "conversation_id": conversation_id,
-                    "file_id": file_id,
-                    "name": name,
-                    "page": chunk.page,
-                    "text": chunk.text,
-                },
-            )
+        await self._prepare()
+        rows = [
+            Row(user_id, conversation_id, file_id, name, chunk.page, chunk.text, vector)
             for chunk, vector in zip(chunks, vectors, strict=True)
         ]
-        for start in range(0, len(points), UPSERT_BATCH):
-            await self._qdrant.upsert(self._collection, points[start : start + UPSERT_BATCH], wait=True)
+        for start in range(0, len(rows), UPSERT_BATCH):
+            await self._store.add(rows[start : start + UPSERT_BATCH])
         return Indexed(len(pages), len(chunks))
 
     async def search(self, user_id: str, conversation_id: str, question: str) -> list[Hit]:
         vector = await self._embedder.query(question)
-        await self._ensure_collection()
-        found = await self._qdrant.query_points(
-            self._collection, query=vector, query_filter=_scope(user_id, conversation_id), limit=TOP_K
-        )
-        return [
-            Hit(p.payload["file_id"], p.payload["name"], p.payload["page"], p.payload["text"], p.score)
-            for p in found.points
-            if p.score >= MIN_SCORE
-        ]
+        await self._prepare()
+        found = await self._store.search(user_id, conversation_id, vector, TOP_K)
+        return [hit for hit in found if hit.score >= MIN_SCORE]
 
     async def delete(self, user_id: str, conversation_id: str) -> None:
-        await self._ensure_collection()
-        selector = models.FilterSelector(filter=_scope(user_id, conversation_id))
-        await self._qdrant.delete(self._collection, points_selector=selector, wait=True)
+        await self._prepare()
+        await self._store.delete(user_id, conversation_id)
 
     async def ping(self) -> None:
-        await self._qdrant.get_collections()
+        await self._store.ping()
 
-    async def _ensure_collection(self) -> None:
+    async def _prepare(self) -> None:
         async with self._lock:
-            if self._ready:
-                return
-            if not await self._qdrant.collection_exists(self._collection):
-                size = models.VectorParams(size=self._dimension, distance=models.Distance.COSINE)
-                await self._qdrant.create_collection(self._collection, vectors_config=size)
-                for field in ("user_id", "conversation_id", "file_id"):
-                    await self._qdrant.create_payload_index(
-                        self._collection, field, models.PayloadSchemaType.KEYWORD
-                    )
-            else:
-                info = await self._qdrant.get_collection(self._collection)
-                if info.config.params.vectors.size != self._dimension:
-                    raise RuntimeError("EMBEDDING_DIM does not match the existing collection")
-            self._ready = True
-
-
-def _scope(user_id: str, conversation_id: str) -> models.Filter:
-    """Both conditions, always: one alone could mix private documents."""
-    return models.Filter(
-        must=[
-            models.FieldCondition(key="user_id", match=models.MatchValue(value=user_id)),
-            models.FieldCondition(key="conversation_id", match=models.MatchValue(value=conversation_id)),
-        ]
-    )
+            if not self._ready:
+                await self._store.prepare()
+                self._ready = True

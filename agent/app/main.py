@@ -5,7 +5,6 @@ from contextlib import asynccontextmanager
 import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
-from qdrant_client import AsyncQdrantClient
 from redis.asyncio import Redis
 
 from .api import chat, files, keepalive
@@ -21,6 +20,7 @@ from .logs import RequestLogMiddleware, configure_logging
 from .memory import Memory
 from .rag import DocumentIndex, GeminiEmbedder
 from .storage import build_storage
+from .vectors import VectorStore, build_vectors
 
 log = logging.getLogger("app.http")
 # The scheduler authenticates through Cloud Run IAM and has no shared token.
@@ -46,7 +46,7 @@ def create_app(
     settings: Settings | None = None,
     *,
     redis: Redis | None = None,
-    qdrant: AsyncQdrantClient | None = None,
+    vectors: VectorStore | None = None,
     models=None,
     embedder=None,
     transport: httpx.AsyncBaseTransport | None = None,
@@ -60,12 +60,7 @@ def create_app(
         cache = redis or Redis.from_url(
             config.redis_url, socket_connect_timeout=5, socket_timeout=5, decode_responses=True
         )
-        vectors = qdrant or AsyncQdrantClient(
-            url=config.qdrant_url,
-            api_key=config.qdrant_api_key or None,
-            timeout=30,
-            check_compatibility=False,
-        )
+        store = vectors or build_vectors(config)
         timeout = httpx.Timeout(30, connect=5)
         async with httpx.AsyncClient(transport=transport, timeout=timeout) as http:
             tokens = MetadataTokens(http)
@@ -89,15 +84,15 @@ def create_app(
                 limiter=Limiter(cache, config.daily_request_cap),
                 memory=Memory(cache, chat_client),
                 storage=build_storage(config, http, tokens),
-                index=DocumentIndex(vectors, embeddings, config.qdrant_collection, config.embedding_dim),
+                index=DocumentIndex(store, embeddings),
             )
             try:
                 yield
             finally:
                 if redis is None:
                     await cache.aclose()
-                if qdrant is None:
-                    await vectors.close()
+                if vectors is None:
+                    await store.close()
 
     app = FastAPI(title="Askora AI agent", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.graph = build_graph()

@@ -35,6 +35,8 @@ class Settings(BaseSettings):
 
     embedding_model: str = "gemini-embedding-001"
     embedding_dim: int = Field(default=768, ge=1)
+    # When set, document vectors go to PostgreSQL (pgvector) and Qdrant is not used.
+    agent_database_url: str = Field(default="", pattern=r"^(postgresql(\+psycopg)?://.+)?$")
     qdrant_url: str = "http://qdrant:6333"
     qdrant_api_key: str = ""
     qdrant_collection: str = "documents"

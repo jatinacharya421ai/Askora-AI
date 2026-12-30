@@ -277,13 +277,13 @@ async def test_embedding_batches(h, monkeypatch):
     monkeypatch.setattr(rag, "chunk_pages", lambda pages: chunks)
     upserts = []
     index = h.app.state.deps.index
-    original = index._qdrant.upsert
+    original = index._store._client.upsert
 
     async def recording(collection, points, **kwargs):
         upserts.append(len(points))
         return await original(collection, points, **kwargs)
 
-    monkeypatch.setattr(index._qdrant, "upsert", recording)
+    monkeypatch.setattr(index._store._client, "upsert", recording)
     result = await index.ingest(USER, THREAD, "f", "n", make_pdf("x"))
     assert (result.chunks, h.embedder.batches, upserts) == (257, [100, 100, 57], [256, 1])
     assert len(await index.search(USER, THREAD, "budget")) == 6
@@ -559,7 +559,7 @@ async def test_delete_removes_every_asset(h):
 async def test_keepalive_reports_failures(h):
     open_call = {"X-Internal-Token": ""}
     healthy = await h.client.post("/internal/keepalive", json={}, headers=open_call)
-    assert (healthy.status_code, healthy.json()) == (200, {"qdrant": "ok", "redis": "ok", "mongodb": "ok"})
+    assert (healthy.status_code, healthy.json()) == (200, {"vectors": "ok", "redis": "ok", "mongodb": "ok"})
     h.services.fail = {"keepalive"}
     failed = await h.client.post("/internal/keepalive", headers=open_call)
     assert (failed.status_code, failed.json()["mongodb"], failed.json()["redis"]) == (503, "error", "ok")

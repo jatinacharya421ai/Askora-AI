@@ -6,7 +6,8 @@ set -euo pipefail
 
 gcloud services enable --project "$PROJECT_ID" \
   run.googleapis.com artifactregistry.googleapis.com secretmanager.googleapis.com \
-  cloudscheduler.googleapis.com iamcredentials.googleapis.com sts.googleapis.com
+  cloudscheduler.googleapis.com iam.googleapis.com iamcredentials.googleapis.com \
+  cloudresourcemanager.googleapis.com sts.googleapis.com
 
 state="gs://${PROJECT_ID}-tfstate"
 if ! gcloud storage buckets describe "$state" >/dev/null 2>&1; then
@@ -22,7 +23,7 @@ fi
 
 # Terraform reads these by name. Run again after changing a value.
 for name in INTERNAL_TOKEN MIGRATION_DATABASE_URL AUTH_DATABASE_URL CHAT_DATABASE_URL BILLING_DATABASE_URL \
-  REDIS_URL QDRANT_API_KEY GOOGLE_API_KEY GROQ_API_KEY TAVILY_API_KEY RAZORPAY_KEY_SECRET RAZORPAY_WEBHOOK_SECRET; do
+  AGENT_DATABASE_URL REDIS_URL GOOGLE_API_KEY GROQ_API_KEY TAVILY_API_KEY RAZORPAY_KEY_SECRET RAZORPAY_WEBHOOK_SECRET; do
   value="${!name:-}"
   [ -n "$value" ] || { echo "skipped $name (not set)"; continue; }
   id="askora-$(echo "$name" | tr 'A-Z_' 'a-z-')"

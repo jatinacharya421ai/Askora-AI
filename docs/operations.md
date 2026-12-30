@@ -20,7 +20,8 @@ Uploaded files are in the `files` volume and need their own backup. Document vec
 
 ## On Google Cloud
 
-1. Create a project, a PostgreSQL database, Redis and Qdrant. Create the three logins as in `deploy/postgres/init-roles.sh`.
+1. Create a project, a PostgreSQL database with the `pgvector` extension available, and Redis. Run
+   `deploy/postgres/cloud.sql` once to create the four service logins. PDF search uses PostgreSQL here instead of Qdrant.
 2. Set `PROJECT_ID`, `REGION` and the secret values as environment variables, then run `deploy/bootstrap.sh`.
 3. In `infra`, copy `example.tfvars` to `terraform.tfvars`, fill it in, and run
    `terraform init -backend-config="bucket=YOUR_PROJECT-tfstate"`, `terraform plan` and `terraform apply`.
