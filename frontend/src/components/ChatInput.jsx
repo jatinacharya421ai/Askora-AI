@@ -99,6 +99,7 @@ export default function ChatInput() {
       return
     }
     setFile(chosen)
+    dispatch(agentChanged('auto')) // only Auto reads attached files, now and in later questions
   }
   const submit = (event) => {
     event?.preventDefault()
@@ -129,7 +130,11 @@ export default function ChatInput() {
           className="block w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-base outline-none placeholder:text-muted sm:text-[15px]"
         />
         <div className="flex items-center gap-1 p-2">
-          <AgentPicker value={agent} onChange={(name) => dispatch(agentChanged(name))} />
+          {file ? (
+            <span className="px-2 text-sm text-muted">Askora will read this file</span>
+          ) : (
+            <AgentPicker value={agent} onChange={(name) => dispatch(agentChanged(name))} />
+          )}
           {excess > 0 && <span role="status" className="label ml-2 text-warn!">{excess} over the limit</span>}
           <input ref={picker} type="file" accept={ACCEPT} hidden aria-label="Attach a file" onChange={(event) => attach(event.target.files[0])} />
           <button type="button" className="icon-button ml-auto" aria-label="Attach a PDF or image" onClick={() => picker.current.click()}>

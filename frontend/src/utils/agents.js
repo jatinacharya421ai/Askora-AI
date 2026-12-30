@@ -8,7 +8,7 @@ export const AGENTS = {
   chat: { label: 'Chat', hint: 'Talk, write and explain', icon: MessageCircle, cost: 1 },
   search: { label: 'Search', hint: 'Answers with web sources', icon: Globe, cost: 3 },
   coding: { label: 'Code', hint: 'Fix code or build a project', icon: Code2, cost: 5 },
-  pdf: { label: 'PDF', hint: 'Write a report', icon: FileText, cost: 5 },
+  pdf: { label: 'Report', hint: 'Write a new PDF', icon: FileText, cost: 5 },
   ppt: { label: 'Slides', hint: 'Make a presentation', icon: Presentation, cost: 5 },
   image: { label: 'Image', hint: 'Create a picture', icon: Image, cost: 5 },
   vision: { label: 'Vision', icon: ScanEye, cost: 3 },
